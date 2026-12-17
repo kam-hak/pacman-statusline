@@ -1,6 +1,6 @@
 # pacman-statusline
 
-A Pac-Man themed status line for [Claude Code](https://claude.com/claude-code).
+A Pac-Man themed status line for [Claude Code](https://claude.com/claude-code) and [Codex CLI](CODEX.md).
 
 ![pacman-statusline in several pacing states](assets/mockup.png)
 
