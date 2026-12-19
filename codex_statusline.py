@@ -42,22 +42,25 @@ REPO_COLORS = (
     "#ff5faf",
 )
 PAC, GHOST, OCTO = "\U000f0baf", "\U000f02a0", "\uf113"
+CODEX_COLOR = "#6b8aff"
 
 
-def mirrored_pac():
+def load_codepoints():
+    values = {"PAC_L_CODEPOINT": "\U000f1b00", "MARK_CODEX_CODEPOINT": "\U000f1b02"}
     config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
         for line in (config / "pacman-statusline/config").read_text().splitlines():
-            if line.startswith("PAC_L_CODEPOINT="):
-                value = int(line.split("=", 1)[1], 0)
-                if 0xF0000 <= value <= 0xFFFFD:
-                    return chr(value)
+            for key in values:
+                if line.startswith(f"{key}="):
+                    value = int(line.split("=", 1)[1], 0)
+                    if 0xF0000 <= value <= 0xFFFFD:
+                        values[key] = chr(value)
     except (OSError, ValueError):
         pass
-    return "\U000f0bb0"
+    return values["PAC_L_CODEPOINT"], values["MARK_CODEX_CODEPOINT"]
 
 
-PAC_LEFT = mirrored_pac()
+PAC_LEFT, MARK_CODEX = load_codepoints()
 
 
 def text(value, color):
@@ -293,6 +296,7 @@ def render(state):
     thread = state.get("thread", {})
     context = thread.get("usage", {}).get("context", {})
     model = thread.get("model", {})
+    badge = text(MARK_CODEX, CODEX_COLOR)
     fields = []
     stats = None
     cwd = thread.get("workspace", {}).get("cwd")
@@ -317,6 +321,7 @@ def render(state):
     fields.append(group(*parts))
     if stats:
         fields.append(stats)
+    fields[0] = group(badge, " ", fields[0])
     return {
         "type": "row",
         "props": {"gap": 2, "rowGap": 0, "wrap": "wrap"},

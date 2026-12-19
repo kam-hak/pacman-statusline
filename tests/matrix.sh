@@ -100,6 +100,20 @@ row "pellet at cell 9 (t=100)"    69 3600
 row "pac at cell 9 (u=98)"        98 $HALF7
 row "pac at cell 9 (u=100)"       100 $HALF7
 
+hdr "Antigravity models & weekly quota"
+agy_row() {
+  local label=$1 rem=$2 tl=$3 ctx=$4 model=$5 effort=$6
+  printf '%-40s' "$label"
+  printf '{"product":"antigravity","workspace":{"current_dir":"/Users/kamran"},"quota":{"gemini-weekly":{"remaining_fraction":%s,"reset_in_seconds":%s},"3p-weekly":{"remaining_fraction":1}},"context_window":{"remaining_percentage":%s,"context_window_size":1048576,"total_input_tokens":88000},"model":{"id":"%s","display_name":"%s","effort":"%s"}}' \
+    "$rem" "$tl" "$ctx" "$model" "$model" "$effort" | bash "$SL"
+}
+agy_row "agy neon (on pace)"       0.50 $HALF7 86 "Gemini Neon (High)" high
+agy_row "agy carbon (overspend)"   0.18 $HALF7 42 "Gemini Carbon (Medium)" medium
+agy_row "agy helium (under)"       0.80 $HALF7 91 "Gemini Helium (XHigh)" xhigh
+agy_row "agy hydrogen (calm)"      0.70 $HALF7 95 "Gemini Hydrogen (Low)" low
+agy_row "agy orchestrator"         0.60 $HALF7 78 "Orchestrator (Neon)" ""
+agy_row "agy 3p claude (no reset)" 0.50 $HALF7 72 "Claude Opus 5.5 (High)" high
+
 hdr "Degenerate inputs"
 printf '%-40s' "no rate_limits"
 printf '{"workspace":{"current_dir":"/Users/kamran"},"context_window":{"remaining_percentage":47},"model":{"id":"claude-opus-5-5","display_name":"Opus"}}' | bash "$SL"

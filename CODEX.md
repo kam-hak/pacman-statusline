@@ -27,7 +27,8 @@ A trailing `…` means Git status was unavailable on this refresh.
 
 The gauge uses the seven-day Codex limit, when available. The context number
 is the remaining fraction of Codex's window. Claude's compaction buffer and
-prompt-cache timer have no equivalent in this snapshot. The glyphs use the
-same Nerd Font and optional mirrored glyph as the Claude footer.
+prompt-cache timer have no equivalent in this snapshot. The footer opens with
+the Codex mark in house blue (`#6b8aff`) and shares the standalone fallback
+symbol fonts installed by `./install.sh`.
 
 Run `python3 -B -m unittest discover -s tests` to check the provider locally.

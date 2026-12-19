@@ -38,7 +38,7 @@ class Footer(unittest.TestCase):
         self.assertEqual(flatten(meter), "7d│         " + sl.PAC_LEFT + "4d↻")
 
     def test_optional_fields(self):
-        self.assertEqual(flatten(sl.render({})), "codex")
+        self.assertEqual(flatten(sl.render({})), f"{sl.MARK_CODEX} codex")
         self.assertEqual(flatten(sl.gauge({"used_percent": 12}, 0)[0]), "7d│12%")
         self.assertIsNone(
             sl.weekly_limit(
@@ -152,8 +152,10 @@ class Footer(unittest.TestCase):
             self.assertEqual(resource["uri"], sl.URI)
             return flatten(json.loads(resource["text"]))
 
-        self.assertIn("4d↻  ctx:66%  gpt-6!!·1m·hi", footer(first))
-        self.assertEqual(footer(second), "mini")
+        first_footer = footer(first)
+        self.assertTrue(first_footer.startswith(f"{sl.MARK_CODEX} "))
+        self.assertIn("4d↻  ctx:66%  gpt-6!!·1m·hi", first_footer)
+        self.assertEqual(footer(second), f"{sl.MARK_CODEX} mini")
 
 
 if __name__ == "__main__":

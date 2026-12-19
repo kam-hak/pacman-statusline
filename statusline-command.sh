@@ -11,10 +11,15 @@ C_DIM=90
 C_BRT=97
 C_CYN=36
 
+C_CLAUDE="38;2;217;119;87"
+C_AGY="38;2;66;133;244"
+
 T_RED=0; T_YELLOW=1; T_NEUTRAL=2; T_GREEN=3; T_PURPLE=4
 
 _PAC_R=$'\xf3\xb0\xae\xaf'
-_PAC_L=$'\xf3\xb0\xae\xb0'
+_PAC_L=$'\xf3\xb1\xac\x80'
+_MARK_CLAUDE=$'\xf3\xb1\xac\x81'
+_MARK_AGY=$'\xf3\xb1\xac\x83'
 _GHOST=$'\xf3\xb0\x8a\xa0'
 _DOT=$'\xc2\xb7'
 _PELLET=$'\xe2\x97\x8f'
@@ -25,23 +30,26 @@ _TRI=$'\xe2\x96\xb4'
 _WT=$'\xe2\x8e\x87'
 _OCTO=$'\xef\x84\x93'
 
+_utf8_from_cp() {
+  local cp=$(( $1 ))
+  if (( cp >= 0x10000 )); then
+    local fmt
+    fmt=$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' \
+      $(( 0xF0 | ((cp >> 18) & 0x07) )) \
+      $(( 0x80 | ((cp >> 12) & 0x3F) )) \
+      $(( 0x80 | ((cp >>  6) & 0x3F) )) \
+      $(( 0x80 |  (cp        & 0x3F) )))
+    printf '%b' "$fmt"
+  fi
+}
+
 _pml_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/pacman-statusline/config"
 if [[ -f "$_pml_cfg" ]]; then
   # shellcheck source=/dev/null
   . "$_pml_cfg"
-  if [[ -n "${PAC_L_CODEPOINT:-}" ]]; then
-    _cp=$(( PAC_L_CODEPOINT ))
-    if (( _cp >= 0x10000 )); then
-      _fmt=$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' \
-        $(( 0xF0 | ((_cp >> 18) & 0x07) )) \
-        $(( 0x80 | ((_cp >> 12) & 0x3F) )) \
-        $(( 0x80 | ((_cp >>  6) & 0x3F) )) \
-        $(( 0x80 |  (_cp        & 0x3F) )))
-      _PAC_L=$(printf '%b' "$_fmt")
-      unset _fmt
-    fi
-    unset _cp
-  fi
+  [[ -n "${PAC_L_CODEPOINT:-}" ]]       && _PAC_L=$(_utf8_from_cp "$PAC_L_CODEPOINT")
+  [[ -n "${MARK_CLAUDE_CODEPOINT:-}" ]] && _MARK_CLAUDE=$(_utf8_from_cp "$MARK_CLAUDE_CODEPOINT")
+  [[ -n "${MARK_AGY_CODEPOINT:-}" ]]    && _MARK_AGY=$(_utf8_from_cp "$MARK_AGY_CODEPOINT")
 fi
 unset _pml_cfg
 
@@ -76,32 +84,83 @@ tier_color() {
 
 score_color() { tier_color "$(tier_of "$1")"; }
 
-IN_cwd=""; IN_rl7_used=""; IN_rl7_reset=""
+IN_product="claude"; IS_AGY=false
+IN_cwd=""; IN_rl7_used=""; IN_rl7_reset=""; IN_rl7_reset_in=""
 IN_ctx=""; IN_ctx_size=""; IN_ctx_tokens=""; IN_model_id=""; IN_model_name=""; IN_effort=""
 IN_cache_seen=""; IN_cache_warm=""; IN_cache_ttl=""; IN_cache_expires=""
-IN_autocompact=""; IN_now=0
+IN_autocompact="unset"; IN_now=0
 
 input_parse() {
-  IFS=$'\x1f' read -r IN_cwd IN_rl7_used IN_rl7_reset IN_ctx IN_ctx_size IN_ctx_tokens \
+  IN_now=$(date +%s)
+  IFS=$'\x1f' read -r IN_product IN_cwd IN_rl7_used IN_rl7_reset IN_rl7_reset_in \
+    IN_ctx IN_ctx_size IN_ctx_tokens \
     IN_model_id IN_model_name IN_effort \
     IN_cache_seen IN_cache_warm IN_cache_ttl IN_cache_expires \
-    < <(echo "$input" | jq -r '[
-      (.workspace.current_dir // .cwd // ""),
-      (.rate_limits.seven_day.used_percentage // ""),
-      (.rate_limits.seven_day.resets_at // ""),
-      (.context_window.remaining_percentage // ""),
-      (.context_window.context_window_size // ""),
-      (.context_window.total_input_tokens // ""),
-      (.model.id // ""),
-      (.model.display_name // ""),
-      (.effort.level // ""),
-      (.prompt_cache.caching_observed // ""),
-      (.prompt_cache.warm // ""),
-      (.prompt_cache.ttl // ""),
-      (.prompt_cache.expires_at // "")
-    ] | map(tostring) | join("\u001f")' 2>/dev/null)
-  IN_autocompact=$(jq -r '.autoCompact // "unset"' "$HOME/.claude/settings.json" 2>/dev/null)
-  IN_now=$(date +%s)
+    < <(echo "$input" | jq -r '
+      (.product // "claude") as $prod |
+      (
+        if $prod == "antigravity" then
+          (((.model.id // "") + " " + (.model.display_name // "")) | ascii_downcase) as $mk |
+          (if ($mk | test("claude|opus|sonnet|haiku|fable|gpt")) then "3p-weekly" else "gemini-weekly" end) as $pref |
+          (
+            .quota[$pref] //
+            .quota["gemini-weekly"] //
+            .quota["3p-weekly"] //
+            ((.quota // {}) | to_entries | map(select(.key | test("weekly"))) | first | .value)
+          ) as $aq |
+          if ($aq != null and ($aq.disabled != true) and ($aq.remaining_fraction != null)) then
+            [
+              ((1 - $aq.remaining_fraction) * 100),
+              (if ($aq.reset_time // "") != "" then ($aq.reset_time | fromdateiso8601? // "") else "" end),
+              ($aq.reset_in_seconds // "")
+            ]
+          else
+            ["", "", ""]
+          end
+        else
+          [
+            (.rate_limits.seven_day.used_percentage // ""),
+            (.rate_limits.seven_day.resets_at // ""),
+            ""
+          ]
+        end
+      ) as $w7 |
+      [
+        $prod,
+        (.workspace.current_dir // .cwd // ""),
+        $w7[0],
+        $w7[1],
+        $w7[2],
+        (.context_window.remaining_percentage // ""),
+        (.context_window.context_window_size // ""),
+        (.context_window.total_input_tokens // ""),
+        (.model.id // ""),
+        (.model.display_name // ""),
+        (.effort.level // .model.effort // ""),
+        (.prompt_cache.caching_observed // ""),
+        (.prompt_cache.warm // ""),
+        (.prompt_cache.ttl // ""),
+        (.prompt_cache.expires_at // "")
+      ] | map(tostring) | join("\u001f")' 2>/dev/null)
+
+  if [ "$IN_product" = "antigravity" ]; then
+    IS_AGY=true
+  else
+    IS_AGY=false
+    IN_autocompact=$(jq -r '.autoCompact // "unset"' "$HOME/.claude/settings.json" 2>/dev/null)
+  fi
+
+  if [ -z "$IN_rl7_reset" ] && [[ "$IN_rl7_reset_in" =~ ^[0-9]+$ ]] && (( IN_rl7_reset_in > 0 )); then
+    IN_rl7_reset=$(( IN_now + IN_rl7_reset_in ))
+  fi
+}
+
+harness_segment() {
+  if $IS_AGY; then
+    printf "\033[${C_AGY}m%s\033[0m" "$_MARK_AGY"
+  else
+    printf "\033[${C_CLAUDE}m%s\033[0m" "$_MARK_CLAUDE"
+  fi
 }
 
 _REPO_COLORS=(196 202 214 226 154 46 48 51 45 39 33 99 129 163 198 205)
@@ -109,14 +168,18 @@ _REPO_COLORS=(196 202 214 226 154 46 48 51 45 39 33 99 129 163 198 205)
 REPO_root=""; REPO_name=""; REPO_branch=""; REPO_location=""; REPO_color=0
 
 repo_parse() {
-  if [ -n "$IN_cwd" ] && git -C "$IN_cwd" rev-parse --show-toplevel >/dev/null 2>&1; then
-    REPO_root=$(git -C "$IN_cwd" -c gc.auto=0 rev-parse --show-toplevel 2>/dev/null)
+  if [ -n "$IN_cwd" ] && git -C "$IN_cwd" --no-optional-locks rev-parse --show-toplevel >/dev/null 2>&1; then
+    REPO_root=$(git -C "$IN_cwd" --no-optional-locks -c gc.auto=0 rev-parse --show-toplevel 2>/dev/null)
     REPO_name=$(basename "$REPO_root")
     REPO_location=$(_repo_compact_path "$IN_cwd" "$REPO_root" "$REPO_name")
-    REPO_branch=$(git -C "$IN_cwd" -c gc.auto=0 symbolic-ref --short HEAD 2>/dev/null \
-      || git -C "$IN_cwd" -c gc.auto=0 rev-parse --short HEAD 2>/dev/null)
+    REPO_branch=$(git -C "$IN_cwd" --no-optional-locks -c gc.auto=0 symbolic-ref --short HEAD 2>/dev/null \
+      || git -C "$IN_cwd" --no-optional-locks -c gc.auto=0 rev-parse --short HEAD 2>/dev/null)
   else
-    REPO_location="${IN_cwd/#$HOME/~}"
+    case "$IN_cwd" in
+      "$HOME")   REPO_location="~" ;;
+      "$HOME"/*) REPO_location="~${IN_cwd#$HOME}" ;;
+      *)         REPO_location="$IN_cwd" ;;
+    esac
   fi
   REPO_color=$(_repo_color_hash "${REPO_name:-$REPO_location}")
 }
@@ -144,7 +207,8 @@ _repo_color_hash() {
 }
 
 repo_segment_location() {
-  printf "\033[38;5;%dm%s\033[0m" "$REPO_color" "$REPO_location"
+  [ -z "$REPO_location" ] && return
+  printf " \033[38;5;%dm%s\033[0m" "$REPO_color" "$REPO_location"
 }
 
 repo_segment_branch() {
@@ -155,7 +219,7 @@ repo_segment_branch() {
   esac
 }
 
-W7_used=0; W7_target=0; W7_time_left=0; W7_score=0; W7_present=0
+W7_used=0; W7_target=0; W7_time_left=0; W7_score=0; W7_present=0; W7_has_reset=0
 
 _window_compute() {
   local u=$1 reset=$2 ws=$3
@@ -182,7 +246,9 @@ window7_parse() {
   if [ -z "$IN_rl7_used" ] || [ "$IN_rl7_used" = "null" ]; then return; fi
   W7_present=1
   W7_used=$(printf '%.0f' "$IN_rl7_used" 2>/dev/null) || W7_used=0
+  (( W7_used < 0 )) && W7_used=0
   if [ -z "$IN_rl7_reset" ] || [ "$IN_rl7_reset" = "null" ]; then return; fi
+  W7_has_reset=1
   read -r W7_score W7_target W7_time_left \
     <<< "$(_window_compute "$W7_used" "$IN_rl7_reset" 604800)"
 }
@@ -195,7 +261,7 @@ _pacman_dir_for_tier() {
 
 pacman_parse() {
   local t7
-  (( W7_present )) || return
+  (( W7_present && W7_has_reset )) || return
   PAC7_score=$W7_score
   t7=$(tier_of "$W7_score")
   PAC7_color=$(tier_color "$t7")
@@ -277,6 +343,11 @@ window_gauge_segment() {
   local pac_color=$5 pac_dir=$6 pac_score=$7
   local tc
 
+  if (( ! W7_has_reset )); then
+    printf "  \033[${C_DIM}m%s%s%d%%\033[0m" "$label" "$_BAR" "$used"
+    return
+  fi
+
   printf "  \033[${C_DIM}m%s%s\033[0m" "$label" "$_BAR"
   gauge_render "$used" "$target" "$pac_color" "$pac_dir" "$pac_score"
 
@@ -291,8 +362,13 @@ ctx_parse() {
   if [ -z "$IN_ctx" ] || [ "$IN_ctx" = "null" ]; then return; fi
   CTX_present=1
   CTX_raw=$(printf '%.0f' "$IN_ctx" 2>/dev/null) || CTX_raw=0
-  CTX_effective=$(_ctx_autocompact_scale "$CTX_raw")
-  CTX_budget=$(_ctx_quality_budget "$CTX_raw")
+  if $IS_AGY; then
+    CTX_effective=$CTX_raw
+    CTX_budget=$CTX_raw
+  else
+    CTX_effective=$(_ctx_autocompact_scale "$CTX_raw")
+    CTX_budget=$(_ctx_quality_budget "$CTX_raw")
+  fi
 }
 
 _ctx_autocompact_on() {
@@ -360,8 +436,8 @@ CACHE_present=0; CACHE_warm=0; CACHE_left=0; CACHE_history=0
 CACHE_T_amber=1800; CACHE_T_blue=600; CACHE_T_block=300; CACHE_T_bang=120
 
 cache_parse() {
+  $IS_AGY && return
   [[ "$IN_ctx_tokens" =~ ^[0-9]+$ ]] && (( IN_ctx_tokens > 0 )) && CACHE_history=1
-  # No cache block yet but history loaded (e.g. --resume): next turn re-caches it.
   [ -z "$IN_cache_seen" ] && (( CACHE_history )) && { CACHE_present=1; return; }
   [ "$IN_cache_seen" = "true" ] || return
   CACHE_present=1
@@ -401,11 +477,18 @@ model_parse() {
   MODEL_name="$IN_model_name"
   local key; key=$(printf '%s %s' "$IN_model_id" "$IN_model_name" | tr '[:upper:]' '[:lower:]')
   case "$key" in
-    *fable*)  MODEL_tier=fable  ;;
-    *opus*)   MODEL_tier=opus   ;;
-    *sonnet*) MODEL_tier=sonnet ;;
-    *haiku*)  MODEL_tier=haiku  ;;
-    *)        MODEL_tier=$(echo "$key" | awk '{print $1}') ;;
+    *orchestrator*neon*)   MODEL_tier="orch·neon" ;;
+    *orchestrator*carbon*) MODEL_tier="orch·carb" ;;
+    *orchestrator*)        MODEL_tier="orch"      ;;
+    *neon*)                MODEL_tier="neon"      ;;
+    *carbon*)              MODEL_tier="carbon"    ;;
+    *helium*)              MODEL_tier="helium"    ;;
+    *hydrogen*)            MODEL_tier="hydrogen"  ;;
+    *fable*)               MODEL_tier="fable"     ;;
+    *opus*)                MODEL_tier="opus"      ;;
+    *sonnet*)              MODEL_tier="sonnet"    ;;
+    *haiku*)               MODEL_tier="haiku"     ;;
+    *)                     MODEL_tier=$(echo "$key" | awk '{print $1}') ;;
   esac
   MODEL_is_1m=false
   [[ "$IN_ctx_size" =~ ^[0-9]+$ ]] && (( IN_ctx_size >= 1000000 )) && MODEL_is_1m=true
@@ -420,18 +503,23 @@ model_parse() {
 }
 
 _model_color_code() {
-  (( W7_score > 15 )) && { echo 196; return; }
+  (( W7_has_reset && W7_score > 15 )) && { echo 196; return; }
   case "$MODEL_tier" in
-    fable)  echo 177 ;;
-    opus)   echo 214 ;;
-    sonnet) echo 75  ;;
-    haiku)  echo 71  ;;
-    *)      echo 245 ;;
+    orch*)    echo 177 ;;
+    neon)     echo 45  ;;
+    carbon)   echo 141 ;;
+    helium)   echo 221 ;;
+    hydrogen) echo 71  ;;
+    fable)    echo 177 ;;
+    opus)     echo 214 ;;
+    sonnet)   echo 75  ;;
+    haiku)    echo 71  ;;
+    *)        echo 245 ;;
   esac
 }
 
 _model_alert() {
-  (( W7_score > 15 )) && printf "!!"
+  (( W7_has_reset && W7_score > 15 )) && printf "!!"
 }
 
 model_segment() {
@@ -456,14 +544,14 @@ git_parse() {
 
 _git_parse_worktree() {
   local main_wt
-  main_wt=$(git -C "$IN_cwd" -c gc.auto=0 worktree list --porcelain 2>/dev/null \
+  main_wt=$(git -C "$IN_cwd" --no-optional-locks -c gc.auto=0 worktree list --porcelain 2>/dev/null \
     | head -1 | sed 's/^worktree //')
   [ -n "$main_wt" ] && [ "$REPO_root" != "$main_wt" ] && GIT_worktree_linked=1
 }
 
 _git_parse_dirty() {
   local status line x y
-  status=$(git -C "$IN_cwd" -c gc.auto=0 status --porcelain 2>/dev/null)
+  status=$(git -C "$IN_cwd" --no-optional-locks -c gc.auto=0 status --porcelain 2>/dev/null)
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     x="${line:0:1}"; y="${line:1:1}"
@@ -477,7 +565,7 @@ _git_parse_dirty() {
 
 _git_parse_diffstat() {
   local numstat a d f
-  numstat=$(git -C "$IN_cwd" -c gc.auto=0 diff HEAD --numstat 2>/dev/null)
+  numstat=$(git -C "$IN_cwd" --no-optional-locks -c gc.auto=0 diff HEAD --numstat 2>/dev/null)
   [ -z "$numstat" ] && return
   while IFS=$'\t' read -r a d f; do
     [ -z "$a" ] && continue
@@ -512,6 +600,7 @@ main() {
   git_parse
 
   local seg_main=""
+  seg_main+=$(harness_segment)
   seg_main+=$(repo_segment_location)
   seg_main+=$(repo_segment_branch)
 
