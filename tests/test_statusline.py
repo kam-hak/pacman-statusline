@@ -56,7 +56,7 @@ class StatuslineTests(unittest.TestCase):
             }
         )
         self.assertIn(f"\x1b[38;2;240;133;92m{MARK_CLAUDE}\x1b[0m", raw)
-        self.assertTrue(plain.startswith(f"{MARK_CLAUDE} ~  7d│"))
+        self.assertTrue(plain.startswith(f"{MARK_CLAUDE}  ~  7d│"))
         self.assertIn(PAC_L, plain)
         self.assertIn("ctx:20%", plain)
         self.assertIn("opus!!·1m·hi", plain)
@@ -64,7 +64,7 @@ class StatuslineTests(unittest.TestCase):
     def test_home_prefix_does_not_mangle_sibling_directory(self):
         sibling = os.environ["HOME"] + "2/project"
         _, plain = run_sl({"workspace": {"current_dir": sibling}})
-        self.assertTrue(plain.startswith(f"{MARK_CLAUDE} {sibling}"))
+        self.assertTrue(plain.startswith(f"{MARK_CLAUDE}  {sibling}"))
 
     def test_antigravity_gemini_weekly_raw_ctx_no_cache_and_effort(self):
         now = int(time.time())
@@ -92,7 +92,7 @@ class StatuslineTests(unittest.TestCase):
             }
         )
         self.assertIn(f"\x1b[38;2;66;133;244m{MARK_AGY}\x1b[0m", raw)
-        self.assertTrue(plain.startswith(f"{MARK_AGY} ~  7d│"))
+        self.assertTrue(plain.startswith(f"{MARK_AGY}  ~  7d│"))
         self.assertIn(PAC_L, plain)
         self.assertIn("4d↻", plain)
         self.assertIn("ctx:86%", plain)

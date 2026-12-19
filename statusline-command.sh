@@ -230,7 +230,7 @@ _repo_color_hash() {
 
 repo_segment_location() {
   [ -z "$REPO_location" ] && return
-  printf " \033[38;5;%dm%s\033[0m" "$REPO_color" "$REPO_location"
+  printf "  \033[38;5;%dm%s\033[0m" "$REPO_color" "$REPO_location"
 }
 
 repo_segment_branch() {

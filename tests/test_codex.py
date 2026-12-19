@@ -38,7 +38,7 @@ class Footer(unittest.TestCase):
         self.assertEqual(flatten(meter), "7d│         " + sl.PAC_LEFT + "4d↻")
 
     def test_optional_fields(self):
-        self.assertEqual(flatten(sl.render({})), f"{sl.MARK_CODEX} codex")
+        self.assertEqual(flatten(sl.render({})), f"{sl.MARK_CODEX}  codex")
         self.assertEqual(flatten(sl.gauge({"used_percent": 12}, 0)[0]), "7d│12%")
         self.assertIsNone(
             sl.weekly_limit(
@@ -153,9 +153,9 @@ class Footer(unittest.TestCase):
             return flatten(json.loads(resource["text"]))
 
         first_footer = footer(first)
-        self.assertTrue(first_footer.startswith(f"{sl.MARK_CODEX} "))
+        self.assertTrue(first_footer.startswith(f"{sl.MARK_CODEX}  "))
         self.assertIn("4d↻  ctx:66%  gpt-6!!·1m·hi", first_footer)
-        self.assertEqual(footer(second), f"{sl.MARK_CODEX} mini")
+        self.assertEqual(footer(second), f"{sl.MARK_CODEX}  mini")
 
     def test_credits_mode_replaces_sub_gauge_and_tracks_sub_return(self):
         now = int(time.time())

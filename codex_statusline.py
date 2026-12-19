@@ -368,7 +368,7 @@ def render(state):
     fields.append(group(*parts))
     if stats:
         fields.append(stats)
-    fields[0] = group(badge, " ", fields[0])
+    fields.insert(0, badge)
     return {
         "type": "row",
         "props": {"gap": 2, "rowGap": 0, "wrap": "wrap"},
