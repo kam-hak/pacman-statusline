@@ -21,8 +21,10 @@ TOOL = {
 
 
 WEEK = 7 * 24 * 60 * 60
+FIVE_HOUR = 5 * 60 * 60
 DIM = "#808080"
 PURPLE = "#875fff"
+AMBER = "#f59e0b"
 REPO_COLORS = (
     "#ff0000",
     "#ff5f00",
@@ -41,7 +43,7 @@ REPO_COLORS = (
     "#ff0087",
     "#ff5faf",
 )
-PAC, GHOST, OCTO = "\U000f0baf", "\U000f02a0", "\uf113"
+PAC, GHOST, OCTO, BOLT = "\U000f0baf", "\U000f02a0", "\uf113", "\uf0e7"
 CODEX_COLOR = "#6b8aff"
 
 
@@ -75,13 +77,47 @@ def label(value):
     return "".join(c if c.isprintable() else "�" for c in value)[:256]
 
 
-def weekly_limit(account):
+def limit_windows(account):
     limits = account.get("rate_limits") or []
+    weekly = five_hour = None
     for limit in sorted(limits, key=lambda item: item.get("limit_id") != "codex"):
         for key in ("primary_limit", "secondary_limit"):
             window = limit.get(key)
-            if window and window.get("window_minutes") == WEEK // 60:
-                return window
+            if not window:
+                continue
+            mins = window.get("window_minutes")
+            if weekly is None and mins == WEEK // 60:
+                weekly = window
+            elif five_hour is None and mins == FIVE_HOUR // 60:
+                five_hour = window
+    return weekly, five_hour
+
+
+def weekly_limit(account):
+    return limit_windows(account)[0]
+
+
+def credits_label(cost):
+    if not isinstance(cost, dict):
+        return None
+    credits = cost.get("total_credits")
+    if isinstance(credits, (int, float)) and credits > 0:
+        if float(credits).is_integer():
+            return f"{int(credits)}cr"
+        return f"{credits:.1f}cr"
+    usd = cost.get("total_cost_usd")
+    if isinstance(usd, (int, float)) and usd > 0:
+        return f"${usd:.2f}"
+    return None
+
+
+def credits_badge(amount_label, sub_resets_at, now):
+    parts = [text(f"{BOLT} {amount_label}" if amount_label else f"{BOLT} limit", AMBER)]
+    if sub_resets_at:
+        left = max(0, int(sub_resets_at) - now)
+        if left > 0:
+            parts.append(text(f" · sub {timer(left)}", DIM))
+    return group(*parts)
 
 
 def timer(seconds):
@@ -304,9 +340,20 @@ def render(state):
         location, stats = repository(cwd, int(time.monotonic() // 20))
         fields.append(location)
     danger = False
-    if window := weekly_limit(state.get("account", {})):
-        meter, danger = gauge(window, int(time.time()))
+    now = int(time.time())
+    weekly, five_hour = limit_windows(state.get("account", {}))
+    cost = thread.get("usage", {}).get("cost")
+    w7_out = bool(weekly and round(weekly.get("used_percent", 0)) >= 100)
+    w5_out = bool(five_hour and round(five_hour.get("used_percent", 0)) >= 100)
+    if w7_out or w5_out:
+        sub_reset = weekly.get("resets_at") if w7_out else five_hour.get("resets_at")
+        fields.append(credits_badge(credits_label(cost), sub_reset, now))
+        danger = w7_out
+    elif weekly:
+        meter, danger = gauge(weekly, now)
         fields.append(meter)
+    elif amount := credits_label(cost):
+        fields.append(credits_badge(amount, None, now))
     if ctx := context_field(context):
         fields.append(ctx)
     name = label(model.get("display_name") or model.get("id") or "Codex").lower()

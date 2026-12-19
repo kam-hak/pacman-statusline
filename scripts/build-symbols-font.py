@@ -184,8 +184,8 @@ def build_fonts(assets_dir: Path, out_dir: Path) -> tuple[Path, Path]:
     mono_glyf = {
         ".notdef": TTGlyphPen(None).glyph(),
         "pacman_left": svg_path_to_glyph(assets_dir / "pacman-left.svg", 1720.0),
-        "claude_mark": svg_path_to_glyph(assets_dir / "claude.svg", 1580.0),
-        "codex_mark": svg_path_to_glyph(assets_dir / "codex.svg", 1580.0),
+        "claude_mark": svg_path_to_glyph(assets_dir / "claude.svg", 2048.0),
+        "codex_mark": svg_path_to_glyph(assets_dir / "codex.svg", 1980.0),
     }
     finalize_font(
         mono_path,
@@ -201,7 +201,7 @@ def build_fonts(assets_dir: Path, out_dir: Path) -> tuple[Path, Path]:
     )
 
     ag_fb, ag_layers, palette, colr_layers = parse_color_rects(
-        assets_dir / "antigravity.svg", target_width=1720.0
+        assets_dir / "antigravity.svg", target_width=1960.0
     )
     color_glyf = {
         ".notdef": TTGlyphPen(None).glyph(),

@@ -13,7 +13,7 @@ A mildly opinionated Pac-Man theme shared across all three agent CLIs. Designed 
 
 Objects:
 
-- **Harness mark** — sits at the very start of the bar: Claude starburst (`#d97757`), Codex blossom (`#6b8aff`), or Antigravity pixel-art `A` (full-color `COLRv0` rainbow with `#4285f4` monochrome fallback).
+- **Harness mark** — sits at the very start of the bar: Claude starburst (`#f0855c`), Codex blossom (`#6b8aff`), or Antigravity pixel-art `A` (full-color `COLRv0` rainbow with `#4285f4` monochrome fallback).
 - **Pac-man** — sits at your current usage in the window.
 - **Power pellet** — a burn pacer dot representing the ratio of time elapsed (the target).
 - **Dots** — quota budget between pac and the pellet you can safely munch on.
@@ -38,7 +38,7 @@ mark repo branch  7d-gauge  ctx  [cache]  model  [git-stats]
 - **mark** — harness icon in its house color (`U+F1B01` Claude, `U+F1B02` Codex, `U+F1B03` Antigravity).
 - **repo** — current directory, colored by a stable hash of the repo name. Compacts `$HOME` to `~` when outside a repo.
 - **branch** — yellow for `main`/`master`, cyan for feature branches.
-- **7d gauge** — 10-cell pac-man bar + reset timer. On Antigravity, automatically selects `gemini-weekly` for Gemini/Orchestrator models and `3p-weekly` for third-party Claude/GPT models; renders dim `7d│0%` when a window has no active reset timer yet.
+- **7d gauge / credits state** — mutually exclusive slot. While your subscription has headroom, shows the 10-cell pac-man pacing bar + reset timer (on Antigravity, picks `gemini-weekly` vs `3p-weekly` automatically and renders dim `7d│0%` before a reset window starts). When either the 5h or 7d allowance hits 100%, replaces the gauge with an amber credits/overage badge plus the exact countdown until the subscription comes back online (e.g. ` 14cr · sub 3h↻`, ` 42cr · sub 3h↻`, or ` $2.40 · sub 2d↻`). Shows ` <amount>` standalone on API-key/credits-only sessions with no subscription windows.
 - **ctx** — context window remaining. On Claude, autocompact-aware (15% on 200K, 17% on 1M) with a 500K quality-budget display for 1M models. On Codex and Antigravity, raw remaining percentage.
 - **cache** *(Claude Code only)* — prompt-cache countdown: coffee cup plus floored minutes left before expiry, cooling from dim amber → gold (≤30m) → blue (≤10m) → white-on-blue (≤5m) → red `!!` (<2m). Dim gray cup means cold; red `▴` beside it means the conversation has history that will pay to re-cache on the next turn. Thresholds scale down for a 5m TTL.
 - **model** — short tier name (`fable`/`opus`/`sonnet`/`haiku`, `neon`/`carbon`/`helium`/`hydrogen`/`orch`, or Codex model ID), `·1m` flag when the context window is ≥1M, and reasoning effort (`lo`/`med`/`hi`/`xhi`/`max`). Turns red with `!!` when 7d is in danger.

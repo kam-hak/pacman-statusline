@@ -25,10 +25,14 @@ to restore your built-in fields. Restart the provider after editing the file.
 
 A trailing `…` means Git status was unavailable on this refresh.
 
-The gauge uses the seven-day Codex limit, when available. The context number
-is the remaining fraction of Codex's window. Claude's compaction buffer and
-prompt-cache timer have no equivalent in this snapshot. The footer opens with
-the Codex mark in house blue (`#6b8aff`) and shares the standalone fallback
-symbol fonts installed by `./install.sh`.
+The gauge uses the seven-day Codex limit, when available. When either the 5h or
+7d subscription limit hits 100%, the gauge is replaced by an amber credits badge
+(` <N>cr · sub <reset>`) using `thread.usage.cost.total_credits` (Codex's
+statusline snapshot does not expose remaining account credit balance) and the
+reset timer for whichever exhausted window brings the subscription back online.
+The context number is the remaining fraction of Codex's window. Claude's
+compaction buffer and prompt-cache timer have no equivalent in this snapshot.
+The footer opens with the Codex mark in house blue (`#6b8aff`) and shares the
+standalone fallback symbol fonts installed by `./install.sh`.
 
 Run `python3 -B -m unittest discover -s tests` to check the provider locally.

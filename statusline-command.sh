@@ -11,8 +11,9 @@ C_DIM=90
 C_BRT=97
 C_CYN=36
 
-C_CLAUDE="38;2;217;119;87"
+C_CLAUDE="38;2;240;133;92"
 C_AGY="38;2;66;133;244"
+C_AMBER="38;2;245;158;11"
 
 T_RED=0; T_YELLOW=1; T_NEUTRAL=2; T_GREEN=3; T_PURPLE=4
 
@@ -29,6 +30,7 @@ _CUP=$'\xf3\xb0\x85\xb6'
 _TRI=$'\xe2\x96\xb4'
 _WT=$'\xe2\x8e\x87'
 _OCTO=$'\xef\x84\x93'
+_BOLT=$'\xef\x83\xa7'
 
 _utf8_from_cp() {
   local cp=$(( $1 ))
@@ -86,6 +88,8 @@ score_color() { tier_color "$(tier_of "$1")"; }
 
 IN_product="claude"; IS_AGY=false
 IN_cwd=""; IN_rl7_used=""; IN_rl7_reset=""; IN_rl7_reset_in=""
+IN_rl5_used=""; IN_rl5_reset=""; IN_rl5_reset_in=""
+IN_credits_rem=""; IN_cost_usd=""
 IN_ctx=""; IN_ctx_size=""; IN_ctx_tokens=""; IN_model_id=""; IN_model_name=""; IN_effort=""
 IN_cache_seen=""; IN_cache_warm=""; IN_cache_ttl=""; IN_cache_expires=""
 IN_autocompact="unset"; IN_now=0
@@ -93,44 +97,59 @@ IN_autocompact="unset"; IN_now=0
 input_parse() {
   IN_now=$(date +%s)
   IFS=$'\x1f' read -r IN_product IN_cwd IN_rl7_used IN_rl7_reset IN_rl7_reset_in \
+    IN_rl5_used IN_rl5_reset IN_rl5_reset_in IN_credits_rem IN_cost_usd \
     IN_ctx IN_ctx_size IN_ctx_tokens \
     IN_model_id IN_model_name IN_effort \
     IN_cache_seen IN_cache_warm IN_cache_ttl IN_cache_expires \
     < <(echo "$input" | jq -r '
+      def agy_bucket($q; $pref; $fb1; $fb2; $re):
+        ($q[$pref] // $q[$fb1] // $q[$fb2] //
+          (($q // {}) | to_entries | map(select(.key | test($re))) | first | .value)) as $b |
+        if ($b != null and ($b.disabled != true) and ($b.remaining_fraction != null)) then
+          [
+            ((1 - $b.remaining_fraction) * 100),
+            (if ($b.reset_time // "") != "" then ($b.reset_time | fromdateiso8601? // "") else "" end),
+            ($b.reset_in_seconds // "")
+          ]
+        else
+          ["", "", ""]
+        end;
       (.product // "claude") as $prod |
+      (((.model.id // "") + " " + (.model.display_name // "")) | ascii_downcase) as $mk |
+      ($mk | test("claude|opus|sonnet|haiku|fable|gpt")) as $is3p |
       (
         if $prod == "antigravity" then
-          (((.model.id // "") + " " + (.model.display_name // "")) | ascii_downcase) as $mk |
-          (if ($mk | test("claude|opus|sonnet|haiku|fable|gpt")) then "3p-weekly" else "gemini-weekly" end) as $pref |
-          (
-            .quota[$pref] //
-            .quota["gemini-weekly"] //
-            .quota["3p-weekly"] //
-            ((.quota // {}) | to_entries | map(select(.key | test("weekly"))) | first | .value)
-          ) as $aq |
-          if ($aq != null and ($aq.disabled != true) and ($aq.remaining_fraction != null)) then
-            [
-              ((1 - $aq.remaining_fraction) * 100),
-              (if ($aq.reset_time // "") != "" then ($aq.reset_time | fromdateiso8601? // "") else "" end),
-              ($aq.reset_in_seconds // "")
-            ]
-          else
-            ["", "", ""]
-          end
+          agy_bucket(.quota // {}; (if $is3p then "3p-weekly" else "gemini-weekly" end); "gemini-weekly"; "3p-weekly"; "weekly")
         else
-          [
-            (.rate_limits.seven_day.used_percentage // ""),
-            (.rate_limits.seven_day.resets_at // ""),
-            ""
-          ]
+          [(.rate_limits.seven_day.used_percentage // ""), (.rate_limits.seven_day.resets_at // ""), ""]
         end
       ) as $w7 |
+      (
+        if $prod == "antigravity" then
+          agy_bucket(.quota // {}; (if $is3p then "3p-5h" else "gemini-5h" end); "gemini-5h"; "3p-5h"; "5h")
+        else
+          [(.rate_limits.five_hour.used_percentage // ""), (.rate_limits.five_hour.resets_at // ""), ""]
+        end
+      ) as $w5 |
+      (
+        if $prod == "antigravity" then
+          (((.quota // {}) | to_entries | map(select((.value.disabled != true) and (.value.remaining_amount != null))) | first | .value.remaining_amount) // "")
+        else
+          ""
+        end
+      ) as $cred_rem |
+      (
+        if $prod == "antigravity" then (.cost.total_usd // "")
+        else (.cost.total_cost_usd // "")
+        end
+      ) as $cost_usd |
       [
         $prod,
         (.workspace.current_dir // .cwd // ""),
-        $w7[0],
-        $w7[1],
-        $w7[2],
+        $w7[0], $w7[1], $w7[2],
+        $w5[0], $w5[1], $w5[2],
+        $cred_rem,
+        $cost_usd,
         (.context_window.remaining_percentage // ""),
         (.context_window.context_window_size // ""),
         (.context_window.total_input_tokens // ""),
@@ -152,6 +171,9 @@ input_parse() {
 
   if [ -z "$IN_rl7_reset" ] && [[ "$IN_rl7_reset_in" =~ ^[0-9]+$ ]] && (( IN_rl7_reset_in > 0 )); then
     IN_rl7_reset=$(( IN_now + IN_rl7_reset_in ))
+  fi
+  if [ -z "$IN_rl5_reset" ] && [[ "$IN_rl5_reset_in" =~ ^[0-9]+$ ]] && (( IN_rl5_reset_in > 0 )); then
+    IN_rl5_reset=$(( IN_now + IN_rl5_reset_in ))
   fi
 }
 
@@ -354,6 +376,70 @@ window_gauge_segment() {
   (( time_left <= 0 )) && return
   if _gauge_timer_edible "$used" "$target"; then tc=$C_WHT; else tc=$C_DIM; fi
   printf "\033[${tc}m%s%s\033[0m" "$(ftime $time_left)" "$_RESET"
+}
+
+W5_present=0; W5_used=0; W5_time_left=0
+BILL_mode="none"; BILL_label=""; BILL_sub_left=0
+
+_billing_format_label() {
+  if [[ "$IN_credits_rem" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    local whole; whole=$(printf '%.0f' "$IN_credits_rem" 2>/dev/null)
+    if awk "BEGIN{exit !($IN_credits_rem == $whole)}" 2>/dev/null; then
+      printf '%scr' "$whole"
+    else
+      printf '%.1fcr' "$IN_credits_rem"
+    fi
+    return
+  fi
+  if [[ "$IN_cost_usd" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk "BEGIN{exit !($IN_cost_usd > 0)}" 2>/dev/null; then
+    printf '$%.2f' "$IN_cost_usd"
+  fi
+}
+
+billing_parse() {
+  if [ -n "$IN_rl5_used" ] && [ "$IN_rl5_used" != "null" ]; then
+    W5_present=1
+    W5_used=$(printf '%.0f' "$IN_rl5_used" 2>/dev/null) || W5_used=0
+    if [[ "$IN_rl5_reset" =~ ^[0-9]+$ ]]; then
+      W5_time_left=$(( IN_rl5_reset - IN_now ))
+      (( W5_time_left < 0 )) && W5_time_left=0
+    fi
+  fi
+
+  local w7_out=0 w5_out=0
+  (( W7_present && W7_used >= 100 )) && w7_out=1
+  (( W5_present && W5_used >= 100 )) && w5_out=1
+
+  if (( w7_out || w5_out )); then
+    BILL_mode="credits"
+    BILL_label=$(_billing_format_label)
+    [ -z "$BILL_label" ] && BILL_label="limit"
+    if (( w7_out )); then
+      BILL_sub_left=$W7_time_left
+    else
+      BILL_sub_left=$W5_time_left
+    fi
+  elif (( W7_present )); then
+    BILL_mode="sub"
+  else
+    BILL_label=$(_billing_format_label)
+    [ -n "$BILL_label" ] && BILL_mode="credits"
+  fi
+}
+
+billing_segment() {
+  case "$BILL_mode" in
+    sub)
+      window_gauge_segment "7d" "$W7_used" "$W7_target" "$W7_time_left" \
+        "$PAC7_color" "$PAC7_dir" "$PAC7_score"
+      ;;
+    credits)
+      printf "  \033[${C_AMBER}m%s %s\033[0m" "$_BOLT" "$BILL_label"
+      if (( BILL_sub_left > 0 )); then
+        printf "\033[${C_DIM}m %s sub %s%s\033[0m" "$_DOT" "$(ftime $BILL_sub_left)" "$_RESET"
+      fi
+      ;;
+  esac
 }
 
 CTX_present=0; CTX_raw=0; CTX_effective=0; CTX_budget=0
@@ -595,6 +681,7 @@ main() {
   model_parse
   window7_parse
   pacman_parse
+  billing_parse
   ctx_parse
   cache_parse
   git_parse
@@ -603,12 +690,7 @@ main() {
   seg_main+=$(harness_segment)
   seg_main+=$(repo_segment_location)
   seg_main+=$(repo_segment_branch)
-
-  if (( W7_present )); then
-    seg_main+=$(window_gauge_segment "7d" "$W7_used" "$W7_target" "$W7_time_left" \
-      "$PAC7_color" "$PAC7_dir" "$PAC7_score")
-  fi
-
+  seg_main+=$(billing_segment)
   seg_main+=$(ctx_segment)
   seg_main+=$(cache_segment)
   seg_main+=$(model_segment)

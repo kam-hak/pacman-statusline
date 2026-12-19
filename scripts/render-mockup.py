@@ -300,6 +300,39 @@ def build_rows(cwd: str):
 
     codex_spans = run_codex_spans(cwd, u7=78, tl7=mid7, ctx_used=34, model="GPT-6.1-Terra", effort="high")
     rows.append(("codex — overspend red, 1M context", spans_to_row(codex_spans)))
+
+    codex_cred = codex_tree_to_spans(
+        codex_statusline.render(
+            {
+                "account": {
+                    "rate_limits": [
+                        {
+                            "limit_id": "codex",
+                            "primary_limit": {
+                                "used_percent": 100,
+                                "window_minutes": 300,
+                                "resets_at": int(time.time()) + 3 * 3600,
+                            },
+                            "secondary_limit": {
+                                "used_percent": 45,
+                                "window_minutes": 10080,
+                                "resets_at": int(time.time()) + mid7,
+                            },
+                        }
+                    ]
+                },
+                "thread": {
+                    "workspace": {"cwd": cwd},
+                    "model": {"display_name": "GPT-6.1-Terra", "reasoning_level": "high"},
+                    "usage": {
+                        "context": {"used_percentage": 28, "context_window_size": 1_000_000},
+                        "cost": {"total_credits": 14},
+                    },
+                },
+            }
+        )
+    )
+    rows.append(("codex — off subscription, running on credits", spans_to_row(codex_cred)))
     return rows
 
 

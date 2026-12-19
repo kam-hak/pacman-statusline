@@ -55,7 +55,7 @@ class StatuslineTests(unittest.TestCase):
                 "effort": {"level": "high"},
             }
         )
-        self.assertIn(f"\x1b[38;2;217;119;87m{MARK_CLAUDE}\x1b[0m", raw)
+        self.assertIn(f"\x1b[38;2;240;133;92m{MARK_CLAUDE}\x1b[0m", raw)
         self.assertTrue(plain.startswith(f"{MARK_CLAUDE} ~  7d│"))
         self.assertIn(PAC_L, plain)
         self.assertIn("ctx:20%", plain)
@@ -148,6 +148,64 @@ class StatuslineTests(unittest.TestCase):
         self.assertIn(PAC_R, plain)
         self.assertIn("2d↻", plain)
         self.assertIn("orch·neon", plain)
+
+    def test_claude_off_sub_shows_cost_and_sub_return_timer(self):
+        now = int(time.time())
+        _, plain = run_sl(
+            {
+                "workspace": {"current_dir": os.environ["HOME"]},
+                "rate_limits": {
+                    "five_hour": {"used_percentage": 100, "resets_at": now + 7200},
+                    "seven_day": {"used_percentage": 45, "resets_at": now + 302400},
+                },
+                "cost": {"total_cost_usd": 2.4},
+                "model": {"id": "claude-opus-5-5", "display_name": "Opus"},
+            }
+        )
+        self.assertNotIn("7d│", plain)
+        self.assertIn("\uf0e7 $2.40 · sub 2h↻", plain)
+
+    def test_antigravity_off_sub_shows_remaining_credits_and_sub_return(self):
+        _, plain = run_sl(
+            {
+                "product": "antigravity",
+                "workspace": {"current_dir": os.environ["HOME"]},
+                "model": {
+                    "id": "Gemini Neon (High)",
+                    "display_name": "Gemini Neon (High)",
+                    "effort": "high",
+                },
+                "quota": {
+                    "gemini-5h": {"remaining_fraction": 0, "reset_in_seconds": 10800},
+                    "gemini-weekly": {
+                        "remaining_fraction": 0.6,
+                        "reset_in_seconds": 259200,
+                    },
+                    "ai-credits": {"remaining_amount": 42},
+                },
+            }
+        )
+        self.assertNotIn("7d│", plain)
+        self.assertIn("\uf0e7 42cr · sub 3h↻", plain)
+
+    def test_antigravity_weekly_exhausted_falls_back_to_cost_usd(self):
+        _, plain = run_sl(
+            {
+                "product": "antigravity",
+                "workspace": {"current_dir": os.environ["HOME"]},
+                "model": {"id": "Gemini Neon (High)", "display_name": "Gemini Neon (High)"},
+                "quota": {
+                    "gemini-5h": {"remaining_fraction": 0, "reset_in_seconds": 3600},
+                    "gemini-weekly": {
+                        "remaining_fraction": 0,
+                        "reset_in_seconds": 172800,
+                    },
+                },
+                "cost": {"total_usd": 0.85},
+            }
+        )
+        self.assertNotIn("7d│", plain)
+        self.assertIn("\uf0e7 $0.85 · sub 2d↻", plain)
 
     def test_symbol_font_builder_separates_monochrome_and_color(self):
         builder = REPO / "scripts" / "build-symbols-font.py"

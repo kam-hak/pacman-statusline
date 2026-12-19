@@ -157,6 +157,86 @@ class Footer(unittest.TestCase):
         self.assertIn("4d↻  ctx:66%  gpt-6!!·1m·hi", first_footer)
         self.assertEqual(footer(second), f"{sl.MARK_CODEX} mini")
 
+    def test_credits_mode_replaces_sub_gauge_and_tracks_sub_return(self):
+        now = int(time.time())
+        # 5h exhausted while 7d has headroom -> credits + 5h sub-return countdown
+        out_5h = flatten(
+            sl.render(
+                {
+                    "account": {
+                        "rate_limits": [
+                            {
+                                "limit_id": "codex",
+                                "primary_limit": {
+                                    "used_percent": 100,
+                                    "window_minutes": 300,
+                                    "resets_at": now + 3 * 3600,
+                                },
+                                "secondary_limit": {
+                                    "used_percent": 40,
+                                    "window_minutes": 10080,
+                                    "resets_at": now + 3 * 86400,
+                                },
+                            }
+                        ]
+                    },
+                    "thread": {
+                        "model": {"display_name": "GPT-6"},
+                        "usage": {"context": {}, "cost": {"total_credits": 14}},
+                    },
+                }
+            )
+        )
+        self.assertNotIn("7d│", out_5h)
+        self.assertIn(f"{sl.BOLT} 14cr · sub 3h↻", out_5h)
+        self.assertNotIn("gpt-6!!", out_5h)
+
+        # Weekly exhausted -> weekly return timer wins + danger alert stays on model
+        out_7d = flatten(
+            sl.render(
+                {
+                    "account": {
+                        "rate_limits": [
+                            {
+                                "limit_id": "codex",
+                                "primary_limit": {
+                                    "used_percent": 100,
+                                    "window_minutes": 300,
+                                    "resets_at": now + 2 * 3600,
+                                },
+                                "secondary_limit": {
+                                    "used_percent": 102,
+                                    "window_minutes": 10080,
+                                    "resets_at": now + 2 * 86400,
+                                },
+                            }
+                        ]
+                    },
+                    "thread": {
+                        "model": {"display_name": "GPT-6"},
+                        "usage": {"context": {}, "cost": {"total_credits": 22.5}},
+                    },
+                }
+            )
+        )
+        self.assertNotIn("7d│", out_7d)
+        self.assertIn(f"{sl.BOLT} 22.5cr · sub 2d↻", out_7d)
+        self.assertIn("gpt-6!!", out_7d)
+
+        # Pure credits / no subscription windows
+        out_pure = flatten(
+            sl.render(
+                {
+                    "thread": {
+                        "model": {"display_name": "GPT-6"},
+                        "usage": {"context": {}, "cost": {"total_credits": 8}},
+                    }
+                }
+            )
+        )
+        self.assertIn(f"{sl.BOLT} 8cr", out_pure)
+        self.assertNotIn("sub ", out_pure)
+
 
 if __name__ == "__main__":
     unittest.main()
