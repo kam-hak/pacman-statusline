@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.14"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: ${{ matrix.python }}
+          activate-environment: true
+      - run: python -m unittest discover -s tests
+      - name: The fonts match the drawings
+        run: |
+          uv run --python 3.12 --with fonttools==4.60.1 python3 scripts/build-symbols-font.py
+          git diff --exit-code fonts

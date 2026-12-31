@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build standalone symbol and color fonts from assets/*.svg.
+"""Build the two fonts in fonts/ from assets/*.svg. Run it after changing a drawing:
 
-Produces two small TTFs in the target directory:
-  - PacmanStatuslineSymbols.ttf (monochrome glyf: pacman-left, claude, codex)
-  - PacmanStatuslineColor.ttf   (COLRv0 + CPAL with glyf fallback: antigravity)
+    uv run --with fonttools python3 scripts/build-symbols-font.py
+
+  - PacmanStatuslineSymbols.ttf (one color: both Pac-Men, ghost, cup, Claude, Codex)
+  - PacmanStatuslineColor.ttf   (COLRv0 + CPAL with glyf fallback: Antigravity)
 
 Keeping monochrome and color glyphs in separate fonts guarantees every terminal
 tints monochrome symbols with ANSI foreground colors while rendering the
@@ -32,9 +33,15 @@ ADV = 1624
 CENTER_X = ADV / 2
 CENTER_Y = 605.0
 
-CP_PAC_L = 0xF1B00
-CP_CLAUDE = 0xF1B01
-CP_CODEX = 0xF1B02
+# Code point, glyph name, drawing and size of each one-color symbol.
+SYMBOLS = [
+    (0xF1B00, "pacman_left", "pacman-left.svg", 1400.0),
+    (0xF1B01, "claude_mark", "claude.svg", 1440.0),
+    (0xF1B02, "codex_mark", "codex.svg", 1380.0),
+    (0xF1B04, "pacman_right", "pacman-right.svg", 1400.0),
+    (0xF1B05, "ghost", "ghost.svg", 1400.0),
+    (0xF1B06, "cup", "cup.svg", 1400.0),
+]
 CP_ANTIGRAVITY = 0xF1B03
 
 
@@ -173,6 +180,8 @@ def finalize_font(
         fb.font["CPAL"] = buildCPAL([palette])
         fb.font["COLR"] = buildCOLR({glyph_name: layers}, version=0)
 
+    fb.font.recalcTimestamp = False
+    fb.font["head"].created = fb.font["head"].modified = 3_849_984_000  # 2026-01-01, so that the same drawings give the same bytes
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fb.font.save(out_path)
 
@@ -181,23 +190,16 @@ def build_fonts(assets_dir: Path, out_dir: Path) -> tuple[Path, Path]:
     mono_path = out_dir / "PacmanStatuslineSymbols.ttf"
     color_path = out_dir / "PacmanStatuslineColor.ttf"
 
-    mono_glyf = {
-        ".notdef": TTGlyphPen(None).glyph(),
-        "pacman_left": svg_path_to_glyph(assets_dir / "pacman-left.svg", 1400.0),
-        "claude_mark": svg_path_to_glyph(assets_dir / "claude.svg", 1440.0),
-        "codex_mark": svg_path_to_glyph(assets_dir / "codex.svg", 1380.0),
-    }
     finalize_font(
         mono_path,
         family="PacmanStatusline Symbols",
         ps_name="PacmanStatuslineSymbols-Regular",
-        glyph_order=[".notdef", "pacman_left", "claude_mark", "codex_mark"],
-        cmap={
-            CP_PAC_L: "pacman_left",
-            CP_CLAUDE: "claude_mark",
-            CP_CODEX: "codex_mark",
+        glyph_order=[".notdef", *(name for _, name, _, _ in SYMBOLS)],
+        cmap={code: name for code, name, _, _ in SYMBOLS},
+        glyf_map={
+            ".notdef": TTGlyphPen(None).glyph(),
+            **{name: svg_path_to_glyph(assets_dir / svg, size) for _, name, svg, size in SYMBOLS},
         },
-        glyf_map=mono_glyf,
     )
 
     ag_fb, ag_layers, palette, colr_layers = parse_color_rects(
@@ -223,22 +225,10 @@ def build_fonts(assets_dir: Path, out_dir: Path) -> tuple[Path, Path]:
 
 def main() -> int:
     repo = Path(__file__).resolve().parent.parent
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--assets",
-        type=Path,
-        default=repo / "assets",
-        help="directory containing pacman-left.svg, claude.svg, codex.svg, antigravity.svg",
-    )
-    ap.add_argument(
-        "-o",
-        "--out-dir",
-        type=Path,
-        required=True,
-        help="output directory for PacmanStatuslineSymbols.ttf and PacmanStatuslineColor.ttf",
-    )
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-o", "--out-dir", type=Path, default=repo / "fonts")
     args = ap.parse_args()
-    mono, color = build_fonts(args.assets, args.out_dir)
+    mono, color = build_fonts(repo / "assets", args.out_dir)
     print(mono)
     print(color)
     return 0
