@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -62,7 +63,7 @@ class State:
     model: str = ""
     effort: str = ""
     cache_left: Optional[int] = None  # seconds; 0 when cold, None when there is nothing to show
-    cache_ttl: int = 3600
+    cache_steps: tuple = (1800, 600, 300, 120)  # seconds left at which the cup changes color
     has_history: bool = False
     columns: Optional[int] = None
 
@@ -114,7 +115,7 @@ def read_claude(data, now):
         five_hours=read_window(five.get("used_percentage"), five.get("resets_at")),
         effort=string(section(data, "effort").get("level")),
         cache_left=cache_left,
-        cache_ttl=300 if cache.get("ttl") == "5m" else 3600,
+        cache_steps=(180, 120, 60, 30) if cache.get("ttl") == "5m" else State.cache_steps,
         has_history=history,
         columns=int(columns) - 4 if columns.isdigit() else None,
         **read_shared(data),
@@ -144,7 +145,7 @@ def read_antigravity(data, now):
         "antigravity",
         week=bucket("weekly"),
         five_hours=bucket("5h"),
-        credits="" if amount is None else f"{amount:g} credits left",
+        credits="" if amount is None else amount_of(amount) + " credits left",
         effort=string(model.get("effort")),
         columns=columns - 4 if columns else None,
         **read_shared(data),
@@ -185,12 +186,16 @@ def read_codex(data, now):
         cwd=string(section(thread, "workspace").get("cwd")),
         week=windows.get(WEEK // 60),
         five_hours=windows.get(300),
-        credits=f"{spent:g} credits used" if spent else "",
+        credits=amount_of(spent) + " credits used" if spent else "",
         context_left=None if used is None else min(100, max(0, 100 - round(used))),
         million=(size or 0) >= 1_000_000,
-        model=string(model.get("display_name")) or string(model.get("id")) or "codex",
+        model="-".join((string(model.get("display_name")) or string(model.get("id")) or "codex").split()),
         effort=string(model.get("reasoning_level")),
     )
+
+
+def amount_of(value):
+    return f"{value:,.0f}" if value == round(value) else f"{value:,.1f}"
 
 
 def iso_seconds(value):
@@ -294,12 +299,12 @@ def draw_cache(state):
         return []
     if not left:
         return [(CUP, DIM), ("▴", "red")] if state.has_history else [(CUP, DIM)]
-    minutes, share = f" {left // 60}m", left / state.cache_ttl
-    if share <= 1 / 12:
-        return [(f" {CUP} ", "#ffffff", "#005fff"), (minutes, "red" if share <= 1 / 30 else "primary")]
-    if share <= 1 / 6:
+    minutes, (gold, blue, block, red) = f" {left // 60}m", state.cache_steps
+    if left <= block:
+        return [(f" {CUP} ", "#ffffff", "#005fff"), (minutes, "red" if left <= red else "primary")]
+    if left <= blue:
         return [(CUP, "#00afff"), (minutes, "primary")]
-    return [(CUP, "#d7af00" if share <= 1 / 2 else "#af8700"), (minutes, DIM)]
+    return [(CUP, "#d7af00" if left <= gold else "#af8700"), (minutes, DIM)]
 
 
 def draw_model(state, now):
@@ -307,19 +312,28 @@ def draw_model(state, now):
     names = [MODELS[key] for key in MODELS if key in words]
     if not words.strip():
         return []
-    name, color = names[0] if names else (words.split()[0], "#8a8a8a")
+    name, color = names[0] if names else (printable(words.split()[0]), "#8a8a8a")
     if len(names) > 1:
         name += "·" + names[1][0][:4]
     if state.week and (state.week.used >= 100 or state.week.resets_at and pace(state.week, now)[0] > 15):
         name, color = name + "!!", "red"
-    out = [(name + ("·1m" if state.million else ""), color)]
+    out = [(name + ("·1M" if state.million else ""), color)]
     return [*out, ("·" + EFFORTS.get(state.effort, state.effort[:3]), DIM)] if state.effort else out
 
 
 def git(cwd, *args):
-    command = ["git", "--no-optional-locks", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+    """Run Git without locks, downloads, or anything that the repository itself could make it run."""
+    safe = ("core.fsmonitor=false", "core.hooksPath=/dev/null", "safe.bareRepository=explicit")
+    command = ["git", "--no-optional-locks", *(word for setting in safe for word in ("-c", setting)), *args]
     try:
-        out = subprocess.run([*command, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=2)
+        out = subprocess.run(
+            command,
+            cwd=cwd,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=2,
+        )
         return out.stdout.decode(errors="replace").rstrip("\n") if out.returncode == 0 else ""
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
@@ -327,7 +341,7 @@ def git(cwd, *args):
 
 def cksum(name):
     """The POSIX cksum of a name, which gives each repository a color that never changes."""
-    data, crc = name.encode(), 0
+    data, crc = name.encode(errors="replace"), 0
     for byte in data + len(data).to_bytes((len(data).bit_length() + 7) // 8, "little"):
         crc ^= byte << 24
         for _ in range(8):
@@ -340,20 +354,24 @@ def draw_place(cwd, _turn):
     """Return (folder and branch, changes). Codex keeps the process alive, so `_turn` renews this every 20 seconds."""
     if not os.path.isabs(cwd) or "\0" in cwd:
         return [], []
-    paths = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").splitlines()
-    if len(paths) != 3:
+    paths = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir", "--show-prefix").split("\n")
+    if len(paths) < 3:
         home = str(Path.home())
         shown = "~" + cwd[len(home) :] if (cwd + "/").startswith(home + "/") else cwd
         return [(printable(shown), REPO_COLORS[cksum(shown) % 16])], []
-    root, git_dir, common_dir = paths
+    root, git_dir, common_dir = paths[:3]
     name = Path(root).name
-    parts = Path(os.path.relpath(os.path.realpath(cwd), root)).parts
+    parts = [part for part in "".join(paths[3:]).split("/") if part]
     shown = "/".join([name, *(part[0] for part in parts[:-1]), *parts[-1:]])
     place, changes = [(printable(shown), REPO_COLORS[cksum(name) % 16])], []
 
     branch = commit = ""
     modified = untracked = 0
-    records = iter(git(cwd, "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z").split("\0"))
+    status = git(cwd, "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z")
+    if not status:  # too slow, or it failed
+        branch = git(cwd, "symbolic-ref", "--short", "HEAD")
+        changes.append(("…", DIM))
+    records = iter(status.split("\0"))
     for record in records:
         if record.startswith("# branch.head "):
             branch = record[14:]
@@ -372,8 +390,8 @@ def draw_place(cwd, _turn):
         place.append((" ⎇", DIM))
     added = deleted = 0
     if modified and commit != "(initial)":
-        for line in git(cwd, "diff", "--numstat", "--no-ext-diff", "--no-textconv", "HEAD", "--").splitlines():
-            plus, minus = line.split("\t")[:2]
+        for line in git(cwd, "diff", "--numstat", "--no-ext-diff", "--no-textconv", "HEAD", "--").split("\n"):
+            plus, minus = (line + "\t\t").split("\t")[:2]
             added += int(plus) if plus.isdigit() else 0
             deleted += int(minus) if minus.isdigit() else 0
     for count, form, color in ((modified, "!{}", DIM), (untracked, "?{}", DIM), (added, "+{}", "green"), (deleted, "-{}", "red")):
@@ -386,26 +404,31 @@ def printable(text):
     return "".join(c if c.isprintable() else "�" for c in text)[:256]
 
 
+def width(segments):
+    """Columns in a terminal. Chinese, Japanese and emoji characters take two."""
+    text = "  ".join("".join(piece[0] for piece in segment) for segment in segments)
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
 def draw(state, now=None, place=None):
-    """The whole line as segments. In a narrow terminal the changes go first, then the folder and branch."""
+    """The whole line as segments. In a narrow terminal the changes go first, then the branch is cut, then the folder goes."""
     now = int(time.time()) if now is None else now
     where, changes = place or draw_place(state.cwd, int(time.monotonic() // 20))
-    line = [
-        [MARKS[state.program]],
-        where,
-        draw_limit(state, now),
-        draw_context(state.context_left),
-        draw_cache(state),
-        draw_model(state, now),
-        changes,
-    ]
-    for drop in (None, 6, 1):
-        if drop is not None:
-            line[drop] = []
-        shown = [segment for segment in line if segment]
-        if not state.columns or sum(len(p[0]) for s in shown for p in s) + 2 * len(shown) - 2 <= state.columns:
+    before = [[MARKS[state.program]]]
+    after = [draw_limit(state, now), draw_context(state.context_left), draw_cache(state), draw_model(state, now)]
+    after = [segment for segment in after if segment]
+    places = [where, *(shorten(where, length) for length in range(len(where[1][0]) - 1, 5, -1))] if len(where) > 1 else [where]
+    for middle, last in [(where, changes), *((p, []) for p in places), (where[:1], []), ([], [])]:
+        line = [*before, *([middle] if middle else []), *after, *([last] if last else [])]
+        if state.columns is None or width(line) <= state.columns:
             break
-    return shown
+    return line
+
+
+def shorten(where, length):
+    """The folder with its branch cut to `length` characters."""
+    folder, (branch, color), *rest = where
+    return [folder, (branch[: length - 1] + "…", color), *rest]
 
 
 # Writing
@@ -479,11 +502,15 @@ def serve_codex():
                 continue
             else:
                 reply["id"] = request["id"]
-                result = answer(request["method"], section(request, "params"))
-                if result is None:
-                    reply["error"] = {"code": -32601, "message": "Unknown method, tool or resource"}
+                try:
+                    result = answer(request["method"], section(request, "params"))
+                except Exception as error:  # one bad message must not end the server
+                    reply["error"] = {"code": -32603, "message": f"{type(error).__name__}"}
                 else:
-                    reply["result"] = result
+                    if result is None:
+                        reply["error"] = {"code": -32601, "message": "Unknown method, tool or resource"}
+                    else:
+                        reply["result"] = result
         print(json.dumps(reply), flush=True)
 
 
@@ -521,13 +548,18 @@ def main():
         return serve_codex()
     if "--explain" in sys.argv:
         return explain()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
-        data = json.load(sys.stdin)
+        data = section({"input": json.load(sys.stdin)}, "input")
     except ValueError:
         data = {}
     now = int(time.time())
-    read = read_antigravity if section({"data": data}, "data").get("product") == "antigravity" else read_claude
-    print(to_terminal(draw(read(data if isinstance(data, dict) else {}, now), now)))
+    antigravity = data.get("product") == "antigravity"
+    try:
+        segments = draw((read_antigravity if antigravity else read_claude)(data, now), now)
+    except Exception:  # a bare mark says more than an empty line
+        segments = [[MARKS["antigravity" if antigravity else "claude"]]]
+    print(to_terminal(segments))
 
 
 if __name__ == "__main__":

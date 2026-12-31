@@ -30,18 +30,28 @@ def piece(text, color, background=None):
     return f'<span style="{style}">{html.escape(text)}</span>'
 
 
-rows = ""
-for caption, state, place in pacman.examples():
-    line = "  ".join("".join(piece(*p) for p in segment) for segment in pacman.draw(state, 0, place))
-    rows += f"<p>{html.escape(caption)}</p><pre>{line}</pre>"
+NAMES = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
+KEY = ["program", "folder, branch", "week: percent used, pace, time to reset", "context left", "cache stays warm", "model, effort", "Git changes"]
+
+
+def draw(state, place):
+    return ["".join(piece(*p) for p in segment) for segment in pacman.draw(state, 0, place)]
+
+
+examples = pacman.examples()
+rows = "".join(f"<div><pre>{line}</pre><p>{label}</p></div>" for label, line in zip(KEY, draw(*examples[5][1:])))
+rows = f"<section>{rows}</section>"
+for caption, state, place in examples[:5] + examples[7:]:
+    rows += f"<p>{NAMES[state.program]}. {html.escape(caption)}</p><pre>{'  '.join(draw(state, place))}</pre>"
 page_html = f"""<meta charset="utf-8"><style>{font("Symbols", "PacmanStatuslineSymbols.ttf")}{font("Color", "PacmanStatuslineColor.ttf")}
-body{{margin:0;background:#1a1b26;width:1140px;padding:14px 30px 26px;box-sizing:border-box}}
+body{{margin:0;background:#1a1b26;width:1230px;padding:14px 30px 26px;box-sizing:border-box}}
 p{{font:14px -apple-system,sans-serif;color:#9aa0b5;margin:18px 0 5px}}
+section{{display:flex;gap:22px;padding-bottom:12px;border-bottom:1px solid #3b3d52}}section p{{margin:0;white-space:nowrap}}
 pre{{font:19px/1.5 Symbols,Color,Menlo,monospace;margin:0}}</style>{rows}"""
 
 with sync_playwright() as p:
     browser = p.chromium.launch(channel="chrome")
-    page = browser.new_page(viewport={"width": 1140, "height": 400}, device_scale_factor=2)
+    page = browser.new_page(viewport={"width": 1230, "height": 400}, device_scale_factor=2)
     page.set_content(page_html)
     page.evaluate("document.fonts.ready")
     page.screenshot(path=str(ROOT / "assets/statusline.png"), full_page=True)

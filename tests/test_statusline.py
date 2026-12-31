@@ -2,6 +2,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,19 @@ class Week(unittest.TestCase):
             with self.subTest(used=used):
                 self.assertIn((pac, color), pacman.draw_week(Window(used, HALF_WEEK), NOW))
 
+    def test_whole_boards(self):
+        def board(used, resets_at=HALF_WEEK):
+            pieces = pacman.draw_week(Window(used, resets_at), NOW)[2:12]
+            names = {pacman.PAC_LEFT: "<", pacman.PAC_RIGHT: ">", pacman.GHOST: "G", "●": "o", "·": "."}
+            return "".join(names.get(text, text) for text, _ in pieces), {c for t, c in pieces if t in names and t != "·"}
+
+        self.assertEqual(board(50), ("     >....", {"primary"}))
+        self.assertEqual(board(41), ("G   >o....", {"green"}))
+        self.assertEqual(board(25), ("  >..o....", {pacman.PURPLE}), "no room for the ghost")
+        self.assertEqual(board(52, NOW + 6 * DAY // 5), ("    G>..o.", {pacman.PURPLE}))
+        self.assertEqual(board(60), ("      <..G", {"yellow"}))
+        self.assertEqual(board(80), ("        <G", {"red"}))
+
     def test_the_board_always_has_ten_cells_and_one_pac_man(self):
         for used in range(0, 131):
             for left in range(0, 8 * DAY, DAY // 3):
@@ -83,7 +97,7 @@ class ClaudeCode(unittest.TestCase):
     def test_a_whole_line(self):
         self.assertEqual(
             line(pacman.read_claude, claude()),
-            f"{pacman.CLAUDE}  7d 50%│     {pacman.PAC_RIGHT}····│4d↻  ctx 50% left  {pacman.CUP} 58m  opus·1m·hi",
+            f"{pacman.CLAUDE}  7d 50%│     {pacman.PAC_RIGHT}····│4d↻  ctx 50% left  {pacman.CUP} 58m  opus·1M·hi",
         )
 
     def test_context_is_shown_as_claude_code_counts_it(self):
@@ -104,10 +118,15 @@ class ClaudeCode(unittest.TestCase):
         self.assertIn(pacman.CUP + "▴", line(pacman.read_claude, resumed))
 
     def test_the_cup_cools(self):
-        cup = lambda left, ttl=3600: pacman.draw_cache(State("claude", cache_left=left, cache_ttl=ttl))  # noqa: E731
-        self.assertEqual([cup(m * 60)[0][1] for m in (58, 25, 9, 4)], ["#af8700", "#d7af00", "#00afff", "#ffffff"])
-        self.assertEqual(cup(90)[1], (" 1m", "red"))
-        self.assertEqual(cup(200, 300)[0][1], "#af8700")
+        def cup(left, ttl):
+            cache = {"caching_observed": True, "warm": True, "ttl": ttl, "expires_at": NOW + left}
+            return pacman.draw_cache(pacman.read_claude(claude(prompt_cache=cache), NOW))
+
+        colors = ["#af8700", "#d7af00", "#00afff", "#ffffff"]
+        self.assertEqual([cup(m * 60, "1h")[0][1] for m in (58, 25, 9, 4)], colors)
+        self.assertEqual([cup(left, "5m")[0][1] for left in (200, 150, 100, 45)], colors)
+        self.assertEqual((cup(90, "1h")[1], cup(200, "1h")[1]), ((" 1m", "red"), (" 3m", "primary")))
+        self.assertEqual((cup(25, "5m")[1][1], cup(45, "5m")[1][1]), ("red", "primary"))
 
     def test_a_used_up_limit_says_when_it_is_back_and_no_price(self):
         limits = {
@@ -139,7 +158,7 @@ class Antigravity(unittest.TestCase):
         }
         text = line(pacman.read_antigravity, self.data(**limits))
         self.assertIn("7d 85%│", text)
-        self.assertIn("ctx 86% left  neon!!·1m·hi", text)
+        self.assertIn("ctx 86% left  neon!!·1M·hi", text)
         self.assertIn("7d 0%  ", line(pacman.read_antigravity, self.data("Claude Opus 5.5 (High)", **limits)))
 
     def test_the_limit_that_antigravity_names_wins_over_the_model_name(self):
@@ -199,13 +218,37 @@ class Codex(unittest.TestCase):
         self.assertIn("resources", start["result"]["capabilities"])
         entry = tools["result"]["tools"][0]["_meta"]["openai/ui"]["entrypoints"][0]
         self.assertEqual(entry, {"type": "statusline", "resourceUri": pacman.URI})
-        self.assertRegex(self.footer(first), "7d 80%│.{10}│4d↻  ctx 66% left  gpt-6!!·1m·hi")
+        self.assertRegex(self.footer(first), "7d 80%│.{10}│4d↻  ctx 66% left  gpt-6!!·1M·hi")
         self.assertEqual(self.footer(second), pacman.CODEX + "  codex")
         self.assertEqual(unknown["error"]["code"], -32601)
 
     def test_it_survives_rubbish(self):
         replies = run('not json\n[1]\n{"method":"ping"}\n{"id":7,"method":"ping"}\n', "--codex").stdout.splitlines()
         self.assertEqual([json.loads(r).get("error", {}).get("code") for r in replies], [-32700, -32600, None])
+
+    def test_it_survives_a_failure_while_drawing(self):
+        broken = {"thread": {"workspace": {"cwd": "/\ud800"}, "usage": {"context": {"used_percentage": 1, "context_window_size": 1}}}}
+        code = (
+            "import sys, pacman_statusline as p\n"
+            "draw = p.draw\n"
+            "p.draw = lambda s: 1 / 0 if s.model == 'boom' else draw(s)\n"
+            "p.serve_codex()"
+        )
+        calls = [self.read({"thread": {"model": {"id": "boom"}}}), self.read(broken), self.read({})]
+        text = "".join(json.dumps({"id": i, "method": m, "params": p}) + "\n" for i, (m, p) in enumerate(calls))
+        out = subprocess.run([sys.executable, "-c", code], input=text, capture_output=True, text=True, cwd=ROOT, timeout=20)
+        first, second, third = map(json.loads, out.stdout.splitlines())
+        self.assertEqual(first["error"], {"code": -32603, "message": "ZeroDivisionError"})
+        self.assertTrue("result" in second and "result" in third)
+
+    def test_a_limit_a_folder_and_a_two_word_name(self):
+        state = self.state(48)
+        state["account"]["rate_limits"][0]["primary_limit"] = {"used_percent": 100, "window_minutes": 300, "resets_at": NOW}
+        state["thread"]["model"] = {"display_name": "GPT-6.1 Terra"}
+        state["thread"]["workspace"] = {"cwd": "/"}
+        got = pacman.read_codex(state, NOW)
+        self.assertEqual((got.cwd, got.five_hours.used, got.model), ("/", 100, "GPT-6.1-Terra"))
+        self.assertIn("gpt-6.1-terra", plain(pacman.draw(got, NOW)))
 
     def test_credits_when_the_week_is_used_up(self):
         text = plain(pacman.draw(pacman.read_codex(self.state(102, cost={"total_credits": 22.5}), NOW), None, NOWHERE))
@@ -227,14 +270,35 @@ class Everywhere(unittest.TestCase):
             flat = lambda x: x if isinstance(x, str) else "".join(map(flat, x["children"]))  # noqa: E731
             self.assertEqual(text, "  ".join(map(flat, pacman.to_codex(segments)["children"])), caption)
 
+    def test_amounts(self):
+        self.assertEqual([pacman.amount_of(x) for x in (42, 22.54, 1234567.0)], ["42", "22.5", "1,234,567"])
+
+    def test_wide_characters_count_twice(self):
+        self.assertEqual(pacman.width([[("a", "red"), ("日本", "red")], [("é", "red"), ("e\u0301", "red")]]), 9)
+
     def test_a_narrow_terminal_loses_the_least_useful_part_first(self):
-        place = ([("some-project main", "red")], [("!2 +48 -9", "red")])
+        place = ([("project", "red"), (" long-branch-name", "cyan")], [("!2 +48 -9", "red")])
         state = State("claude", week=Window(50, HALF_WEEK), context_left=50, model="opus")
-        width = lambda columns: len(plain(pacman.draw(State(**{**vars(state), "columns": columns}), NOW, place)))  # noqa: E731
-        whole = plain(pacman.draw(state, NOW, place))
-        self.assertEqual(width(len(whole)), len(whole))
-        self.assertEqual(width(len(whole) - 1), len(whole) - len("  !2 +48 -9"))
-        self.assertEqual(width(45), len(whole) - len("  !2 +48 -9") - len("  some-project main"))
+
+        def shown(columns):
+            state.columns = columns
+            text = plain(pacman.draw(state, NOW, place))
+            self.assertLessEqual(len(text), columns or 999)
+            return text.split("  7d")[0][3:], "!2" in text
+
+        full = len(plain(pacman.draw(state, NOW, place)))
+        self.assertEqual(shown(full), ("project long-branch-name", True))
+        self.assertEqual(shown(full - 1), ("project long-branch-name", False))
+        self.assertEqual(shown(full - 15), ("project long-branch…", False))
+        self.assertEqual(shown(full - 28), ("project", False))
+        self.assertEqual(shown(full - 36), ("", False))
+
+    def test_the_terminal_width_is_read(self):
+        self.assertEqual(json.loads(json.dumps(pacman.read_antigravity({"terminal_width": 90}, NOW).columns)), 86)
+        with mock.patch.dict(os.environ, COLUMNS="90"):
+            self.assertEqual(pacman.read_claude({}, NOW).columns, 86)
+        with mock.patch.dict(os.environ, COLUMNS=""):
+            self.assertIsNone(pacman.read_claude({}, NOW).columns)
 
     def test_any_input_gives_one_line(self):
         junk = [None, True, -1, 1e999, float("nan"), 10**30, "", "x", "a[$(touch /tmp/no)]", [], [1], {}, {"a": 1}]
@@ -296,6 +360,89 @@ class Folder(unittest.TestCase):
             self.git(root, "worktree", "add", "-b", "other", "../linked")
             self.assertEqual(plain([pacman.draw_place(str(root.parent / "linked"), 0)[0]]), "linked other ⎇")
 
+    def repository(self, temp, name="demo"):
+        root = Path(temp).resolve() / name
+        root.mkdir()
+        self.git(root, "init", "-b", "main")
+        (root / "file").write_text("one\n")
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-m", "x")
+        return root
+
+    def test_the_whole_program_in_a_repository(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            (root / "file").write_text("two\nthree\n")
+            out = run(json.dumps(claude(cwd=str(root))), COLUMNS="").stdout
+            text = re.sub(r"\033\[[0-9;]*m", "", out)
+            self.assertIn("  demo main  7d 50%", text)
+            self.assertTrue(text.endswith("  !1 +2 -1\n"), text)
+
+    def fake_git(self, temp, body):
+        real = shutil.which("git")
+        folder = Path(temp) / "bin"
+        folder.mkdir()
+        (folder / "git").write_text(f'#!/bin/bash\n{body}\nexec {real} "$@"\n')
+        (folder / "git").chmod(0o755)
+        return mock.patch.dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}")
+
+    def test_when_git_status_fails_the_branch_stays_and_the_gap_shows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            for body in ('[[ "$*" == *" status "* ]] && exit 1', '[[ "$*" == *" status "* ]] && exec sleep 9'):
+                pacman.draw_place.cache_clear()
+                shutil.rmtree(Path(temp) / "bin", ignore_errors=True)
+                start = time.monotonic()
+                with self.fake_git(temp, body):
+                    place, changes = pacman.draw_place(str(root), 0)
+                self.assertLess(time.monotonic() - start, 6, "it gives up on a slow Git")
+                self.assertEqual((plain([place]), plain([changes])), ("demo main", "…"))
+
+    def test_git_before_2_45_is_enough(self):
+        # It stops at --no-lazy-fetch, which left Ubuntu 24.04 without a branch.
+        old = '[[ "$*" == *--no-lazy-fetch* ]] && exit 129; [[ $GIT_NO_LAZY_FETCH == 1 ]] || exit 1'
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            with self.fake_git(temp, old):
+                self.assertEqual(plain([pacman.draw_place(str(root), 0)[0]]), "demo main")
+
+    def test_a_repository_cannot_run_its_own_commands(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, ran = self.repository(temp), Path(temp) / "ran"
+            trap = Path(temp) / "trap.sh"
+            trap.write_text(f"#!/bin/sh\ntouch '{ran}'\ncat\n")
+            trap.chmod(0o755)
+            # A folder that looks like a repository, as a clone could bring one along.
+            nested = root / "nested"
+            self.git(root, "clone", "--bare", str(root), str(nested))
+            for key, value in {"core.bare": "false", "core.worktree": str(root), "filter.x.clean": str(trap)}.items():
+                subprocess.run(["git", "config", "-f", str(nested / "config"), key, value], check=True)
+            shutil.copy(root / ".git" / "index", nested / "index")
+            (root / ".gitattributes").write_text("* filter=x\n")
+            (root / "file").write_text("changed\n")
+            self.git(root, "config", "core.fsmonitor", str(trap))
+            for folder in (nested, root):
+                pacman.draw_place(str(folder), 0)
+                self.assertFalse(ran.exists(), folder)
+
+    def test_a_name_with_a_strange_line_break(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            (root / "a\u20287").write_text("x\n")
+            self.git(root, "add", ".")
+            self.git(root, "config", "core.quotepath", "false")
+            self.assertEqual(plain([pacman.draw_place(str(root), 0)[1]]), "!1 +1")
+
+    def test_codex_looks_again_after_a_while(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            state = State("codex", cwd=str(root))
+            with mock.patch.object(pacman.time, "monotonic", side_effect=[0, 19, 21]):
+                self.assertNotIn("?1", plain(pacman.draw(state, NOW)))
+                (root / "new").touch()
+                self.assertNotIn("?1", plain(pacman.draw(state, NOW)))
+                self.assertIn("?1", plain(pacman.draw(state, NOW)))
+
     def test_home_is_shortened_and_its_neighbours_are_not(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home):
             for path, shown in ((home, "~"), (home + "/a", "~/a"), (home + "2/a", home + "2/a")):
@@ -308,6 +455,31 @@ class Folder(unittest.TestCase):
         for name in ("", "a", "pacman-statusline", "über", "x" * 300):
             expected = subprocess.run(["cksum"], input=name.encode(), capture_output=True, check=True).stdout.split()[0]
             self.assertEqual(pacman.cksum(name), int(expected))
+
+
+class Installer(unittest.TestCase):
+    def install(self, answer, folder="it's \"here\" $HOME"):
+        with tempfile.TemporaryDirectory() as temp:
+            home, copy = Path(temp) / "home", Path(temp) / folder
+            home.mkdir()
+            shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            env = {**os.environ, "HOME": str(home)}
+            env.pop("XDG_DATA_HOME", None)
+            out = subprocess.run([str(copy / "install.sh")], input=answer, capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            setting = json.loads("{" + next(x for x in out.stdout.splitlines() if '"statusLine"' in x) + "}")
+            command = setting["statusLine"]["command"]
+            shown = subprocess.run(["sh", "-c", command], input='{"cwd": "/"}', capture_output=True, text=True, timeout=20)
+            self.assertIn(pacman.CLAUDE, shown.stdout, shown.stderr)
+            self.assertIn(command + " --codex", out.stdout)
+            return sorted(p.name for p in home.rglob("*.ttf"))
+
+    def test_yes_copies_two_fonts_and_no_copies_none(self):
+        self.assertEqual(self.install("y\n"), ["PacmanStatuslineColor.ttf", "PacmanStatuslineSymbols.ttf"])
+        self.assertEqual(self.install("n\n"), [])
+
+    def test_without_an_answer_it_still_prints_the_settings(self):
+        self.assertEqual(self.install(""), [])
 
 
 if __name__ == "__main__":

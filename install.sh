@@ -3,28 +3,32 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-script="$here/pacman_statusline.py"
 case "$(uname -s)" in
   Darwin) fonts="$HOME/Library/Fonts" ;;
   *)      fonts="${XDG_DATA_HOME:-$HOME/.local/share}/fonts" ;;
 esac
 
-read -r -p "Copy PacmanStatuslineSymbols.ttf and PacmanStatuslineColor.ttf to $fonts? [y/N] " reply
+read -r -p "Copy PacmanStatuslineSymbols.ttf and PacmanStatuslineColor.ttf to $fonts? [y/N] " reply || reply=n
 if [[ "$reply" == [yY]* ]]; then
   mkdir -p "$fonts"
   cp "$here"/fonts/PacmanStatusline*.ttf "$fonts/"
   if command -v fc-cache >/dev/null; then fc-cache "$fonts"; fi
-  echo "Copied. Restart your terminal to see them. To remove them, delete those two files."
+  echo "Copied. Restart your terminal to see them."
 fi
 
-cat <<EOF
+python3 - "$here/pacman_statusline.py" <<'EOF'
+import json, shlex, sys
 
-Claude Code: put this in ~/.claude/settings.json
-  "statusLine": {"type": "command", "command": "python3 '$script'", "refreshInterval": 60}
+command = "python3 " + shlex.quote(sys.argv[1])
+setting = {"type": "command", "command": command, "refreshInterval": 60}
+print(f"""
+Claude Code: add this to ~/.claude/settings.json
+  "statusLine": {json.dumps(setting)}
 
 Antigravity: type this in agy
-  /statusline python3 '$script'
+  /statusline {command}
 
-Codex: run this, start a new conversation, then choose /statusline, a status line provider, Pac-Man
-  codex mcp add pacman-statusline -- python3 '$script' --codex
+Codex: run this, start a new conversation, type /statusline, pick "Choose a status line provider", then "Pac-Man"
+  codex mcp add pacman-statusline -- {command} --codex
+""")
 EOF
